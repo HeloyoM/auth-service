@@ -1,0 +1,101 @@
+import { Request, Response } from "express";
+import * as auth from '@auth/services/auth.service';
+import { read, resendEmail } from "@auth/controllers/current-user";
+import { authMock, authMockRequest, authMockResponse, authUserPayload } from "./mocks/auth.mock";
+import { Sequelize } from "sequelize";
+import * as helper from '@heloyom/shared-develope-tools';
+
+jest.mock('@heloyom/shared-develope-tools');
+jest.mock('@auth/services/auth.service');
+jest.mock('@elastic/elasticsearch');
+
+const USERNAME = 'Meir';
+const PASSWORD = 'meir1';
+
+let mockConnection: Sequelize;
+
+describe('CurrentUser', () => {
+    beforeEach(async () => {
+        jest.resetAllMocks();
+
+        mockConnection = new Sequelize(process.env.MYSQL_DB!, {
+            dialect: 'mysql',
+            logging: false,
+            dialectOptions: {
+                multipleStatements: true
+            }
+        });
+        await mockConnection.sync({ force: true });
+    });
+
+    afterEach(() => {
+        jest.clearAllMocks();
+    });
+
+    describe('read method', () => {
+        it('should return authenticated user', async () => {
+            const req: Request = authMockRequest({}, { username: USERNAME, password: PASSWORD }, authUserPayload) as unknown as Request
+            const res: Response = authMockResponse()
+            jest.spyOn(auth, 'getAuthUserById').mockResolvedValue(authMock)
+
+            await read(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith({
+                message: 'Authenticated user',
+                user: authMock
+            })
+        })
+
+        it('should return emapty user', async () => {
+            const req: Request = authMockRequest({}, { username: USERNAME, password: PASSWORD }, authUserPayload) as unknown as Request
+            const res: Response = authMockResponse()
+            jest.spyOn(auth, 'getAuthUserById').mockResolvedValue({} as never)
+
+            await read(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith({
+                message: 'Authenticated user',
+                user: null
+            })
+        })
+    })
+
+    describe('resendEmail method', () => {
+        it('should call BadRequestError for invalid email', async () => {
+            const req: Request = authMockRequest({}, { username: USERNAME, password: PASSWORD }, authUserPayload) as unknown as Request;
+            const res: Response = authMockResponse();
+            jest.spyOn(auth, 'getUserByEmail').mockResolvedValue({} as never);
+
+            resendEmail(req, res).catch(() => {
+                expect(helper.BadRequestError).toHaveBeenCalledWith('Email is invalid', 'CurrentUser resentEmail() method error');
+            });
+        });
+
+        it('should call updateVerifyEmailField method', async () => {
+            const req: Request = authMockRequest({}, { username: USERNAME, password: PASSWORD }, authUserPayload) as unknown as Request;
+            const res: Response = authMockResponse();
+            jest.spyOn(auth, 'getUserByEmail').mockResolvedValue(authMock);
+
+            await resendEmail(req, res);
+            expect(auth.updateVerifyEmailField).toHaveBeenCalled();
+        });
+
+        it('should return authenticated user', async () => {
+            const req: Request = authMockRequest({}, { username: USERNAME, password: PASSWORD }, authUserPayload) as unknown as Request;
+            const res: Response = authMockResponse();
+            jest.spyOn(auth, 'getUserByEmail').mockResolvedValue(authMock);
+            jest.spyOn(auth, 'getAuthUserById').mockResolvedValue(authMock);
+
+            await resendEmail(req, res);
+            expect(auth.updateVerifyEmailField).toHaveBeenCalled();
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith({
+                message: 'Email verification sent',
+                user: authMock
+            });
+        });
+
+    })
+})
